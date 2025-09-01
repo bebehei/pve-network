@@ -92,32 +92,48 @@ sub generate_frr_config {
 
     push @controller_config, "bgp bestpath as-path multipath-relax" if $multipath_relax;
 
-    #BGP neighbors
-    if (@peers) {
-        push @controller_config, "neighbor BGP peer-group";
-        push @controller_config, "neighbor BGP remote-as $remoteas";
-        push @controller_config, "neighbor BGP bfd";
-        push @controller_config, "neighbor BGP ebgp-multihop $ebgp_multihop"
+    my $peergroups = {
+        BGP4 => 0,
+        BGP6 => 0,
+    };
+
+    foreach my $address (@peers) {
+        my $peergroup = Net::IP::ip_is_ipv6($address) ? "BGP6" : "BGP4";
+
+        # Skip duplicate definition of the same peer group
+        next if $peergroups->{$peergroup};
+        $peergroups->{$peergroup} = 1;
+
+        push @controller_config, "neighbor $peergroup peer-group";
+        push @controller_config, "neighbor $peergroup remote-as $remoteas";
+        push @controller_config, "neighbor $peergroup bfd";
+        push @controller_config, "neighbor $peergroup ebgp-multihop $ebgp_multihop"
             if $ebgp && $ebgp_multihop;
     }
 
     # BGP peers
     foreach my $address (@peers) {
-        push @controller_config, "neighbor $address peer-group BGP";
+        my $peergroup = Net::IP::ip_is_ipv6($address) ? "BGP6" : "BGP4";
+        push @controller_config, "neighbor $address peer-group $peergroup";
     }
     push(@{ $bgp->{""} }, @controller_config);
 
     # address-family unicast
-    if (@peers) {
+    foreach my $peergroup (keys %$peergroups) {
+        next if ! $peergroups->{$peergroup};
         my $ipversion = Net::IP::ip_is_ipv6($ifaceip) ? "ipv6" : "ipv4";
         my $mask = Net::IP::ip_is_ipv6($ifaceip) ? "/128" : "32";
 
-        push(@{ $bgp->{"address-family"}->{"$ipversion unicast"} }, "network $ifaceip/$mask")
-            if $loopback;
-        push(@{ $bgp->{"address-family"}->{"$ipversion unicast"} }, "neighbor BGP activate");
+        print "Running for $peergroup\n";
+
+        my $ipversion_peergroup = ($peergroup eq "BGP6") ? "ipv6" : "ipv4";
+
+        push(@{ $bgp->{"address-family"}->{"$ipversion_peergroup unicast"} }, "network $ifaceip/$mask")
+            if $loopback && $ipversion eq $ipversion_peergroup;
+        push(@{ $bgp->{"address-family"}->{"$ipversion_peergroup unicast"} }, "neighbor $peergroup activate");
         push(
-            @{ $bgp->{"address-family"}->{"$ipversion unicast"} },
-            "neighbor BGP soft-reconfiguration inbound",
+            @{ $bgp->{"address-family"}->{"$ipversion_peergroup unicast"} },
+            "neighbor $peergroup soft-reconfiguration inbound",
         );
     }
 
