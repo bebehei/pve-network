@@ -462,7 +462,12 @@ sub generate_vnet_frr_config {
     foreach my $subnetid (sort keys %{$subnets}) {
         my $subnet = $subnets->{$subnetid};
         my $cidr = $subnet->{cidr};
-        push @controller_config, "ip route $cidr 10.255.255.2 xvrf_$zoneid";
+        if (Net::IP::ip_is_ipv4($cidr)) {
+            push @controller_config, "ip route $cidr 10.255.255.2 xvrf_$zoneid";
+        } else {
+            # FIXME: This still does not work, but does not fully break FRR
+            push @controller_config, "ipv6 route $cidr xvrf_$zoneid";
+        }
     }
     push(@{ $config->{frr_ip_protocol} }, @controller_config);
 }
